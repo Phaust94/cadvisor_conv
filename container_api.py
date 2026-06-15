@@ -1,39 +1,27 @@
 import docker
-from flask import Flask, jsonify
+from flask import Flask, Response
+from prometheus_client import Gauge, generate_latest, CONTENT_TYPE_LATEST
 
 app = Flask(__name__)
 client = docker.from_env()
 
-@app.route('/name/<container_id>')
-def get_name(container_id):
-    try:
-        container = client.containers.get(container_id)
-        return jsonify({
-            'short_id': container.short_id,
-            'name': container.name,
-            'status': container.status,
-            'image': container.image.tags[0] if container.image.tags else container.image.short_id
-        })
-    except docker.errors.NotFound:
-        return jsonify({'error': f'Container {container_id} not found'}), 404
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+CONTAINER_NAME_METRIC = Gauge(
+    'coolify_container_name',
+    'Coolify container name and status',
+    ['name', 'id']
+)
 
-@app.route('/containers')
-def list_containers():
+@app.route('/metrics')
+def metrics():
     containers = client.containers.list(all=True)
-    return jsonify([
-        {
-            'short_id': c.short_id,
-            'name': c.name,
-            'status': c.status
-        }
-        for c in containers
-    ])
+    CONTAINER_NAME_METRIC.clear()
+    for c in containers:
+        CONTAINER_NAME_METRIC.labels(name=c.name, id=c.short_id).set(1)
+    return Response(generate_latest(), mimetype=CONTENT_TYPE_LATEST)
 
 @app.route('/health')
 def health():
-    return jsonify({'status': 'ok'})
+    return {'status': 'ok'}
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000)
